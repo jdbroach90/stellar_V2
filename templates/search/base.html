@@ -7,15 +7,23 @@
     {% include 'search/google_tag.html' %}
     <link rel="icon" href="{{ url_for('static', filename='images/favicon.ico') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='assets/css/codejet-search.css') }}?v=20261125a">
+    {% if page_path == '/retail-analytics-software' %}
+    <link rel="stylesheet" href="{{ url_for('static', filename='assets/css/codejet-retail-refresh.css') }}?v=20261201a">
+    {% endif %}
     {% block extra_head %}{% endblock %}
 </head>
-<body>
+<body{% if page_path == '/retail-analytics-software' %} class="cj-retail-refresh"{% endif %}>
     <a class="skip-link" href="#main-content">Skip to content</a>
     <header class="site-header">
         <div class="shell header-inner">
             <a class="brand" href="{{ campaign_url('/') }}" aria-label="CodeJet home">
+                {% if page_path == '/retail-analytics-software' %}
+                <span class="cj-brand-wordmark" aria-hidden="true">code<strong>JET</strong></span>
+                <small class="cj-brand-subtitle">Retail intelligence</small>
+                {% else %}
                 <img src="{{ url_for('static', filename='images/CodeJet_Retail_Intelligence_Platform_RedHeader.png') }}"
                      alt="CodeJet — A Retail Intelligence Platform" width="900" height="330">
+                            {% endif %}
             </a>
             <nav aria-label="Main navigation">
                 <a href="{{ campaign_url('/retail-analytics-software') }}"{% if page_path == '/retail-analytics-software' %} aria-current="page"{% endif %}>Platform</a>

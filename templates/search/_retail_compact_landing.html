@@ -1,0 +1,60 @@
+{# Paid-search retail analytics redesign. Keep the EXISTING player and conversion
+   form partials intact: they own playback qualification, reCAPTCHA and UTM fields. #}
+<section class="cj-refresh-hero" aria-labelledby="retail-hero-heading">
+    <div class="shell cj-refresh-hero-inner">
+        <div class="cj-refresh-hero-copy">
+            <p class="cj-refresh-eyebrow">{{ page.eyebrow }}</p>
+            <h1 id="retail-hero-heading" class="cj-refresh-headline">
+                <span class="cj-refresh-ink">Less Reporting.</span>
+                <span class="cj-refresh-red">Faster Answers.</span>
+            </h1>
+            <p class="cj-refresh-lead">{{ page.lead }}</p>
+            <div class="cj-refresh-hero-actions">
+                <a class="button primary cj-refresh-primary" href="#retail-video">Watch CodeJet in action <span aria-hidden="true">↗</span></a>
+                <a class="cj-refresh-secondary" href="#demo-contact">Talk about your reporting <span aria-hidden="true">→</span></a>
+            </div>
+            <p class="cj-refresh-under-actions"><span aria-hidden="true">✓</span> Built around the reporting you already trust.</p>
+        </div>
+        <aside id="retail-video" class="hero-demo retail-inline-video cj-refresh-video" aria-label="Watch the CodeJet retail intelligence demo">
+            {% include 'search/_retail_inline_player.html' %}
+        </aside>
+    </div>
+</section>
+
+<section class="cj-refresh-benefits" aria-label="Why CodeJet is different">
+    <div class="shell cj-refresh-benefit-grid">
+        <div class="cj-refresh-benefit"><span class="cj-refresh-benefit-icon" aria-hidden="true">◈</span><div><strong>Keep your systems</strong><p>Build on reports and data you already use.</p></div></div>
+        <div class="cj-refresh-benefit"><span class="cj-refresh-benefit-icon" aria-hidden="true">✓</span><div><strong>Use your definitions</strong><p>Work from your team's agreed sales and margin logic.</p></div></div>
+        <div class="cj-refresh-benefit"><span class="cj-refresh-benefit-icon" aria-hidden="true">↗</span><div><strong>Get useful answers</strong><p>Move from a question to a summary, chart or table.</p></div></div>
+    </div>
+</section>
+
+<section id="how-it-works" class="shell cj-refresh-story" aria-labelledby="retail-how-heading">
+    <div class="cj-refresh-story-copy">
+        <p class="cj-refresh-eyebrow">BUILT AROUND WHAT YOU ALREADY KNOW</p>
+        <h2 id="retail-how-heading">Your reports have the answers.<br>CodeJet makes them easier to find.</h2>
+        <p>Start with the reporting logic your team relies on. CodeJet helps make it useful across the business—without another dashboard project.</p>
+    </div>
+    <ol class="cj-refresh-steps">
+        <li><span class="cj-refresh-step-number" aria-hidden="true">1</span><div><strong>Connect approved sources</strong><p>Start with existing reports, queries and databases.</p></div></li>
+        <li><span class="cj-refresh-step-number" aria-hidden="true">2</span><div><strong>Apply your business logic</strong><p>Align measures, relationships and access rules.</p></div></li>
+        <li><span class="cj-refresh-step-number" aria-hidden="true">3</span><div><strong>Ask. Analyze. Act.</strong><p>Turn questions into decisions your team can use.</p></div></li>
+    </ol>
+</section>
+
+{# Original working form: same DOM IDs, endpoint, reCAPTCHA, engagement token and UTMs. #}
+{% include 'search/_retail_inline_form.html' %}
+
+<section class="shell cj-refresh-faq" aria-labelledby="retail-faq-heading">
+    <p class="cj-refresh-eyebrow">GOOD QUESTIONS TO ASK</p>
+    <h2 id="retail-faq-heading">A few practical answers.</h2>
+    <div class="cj-refresh-faq-list">
+        {% for faq in page.faqs %}
+        <details><summary>{{ faq.question }}</summary><p>{{ faq.answer }}</p></details>
+        {% endfor %}
+    </div>
+</section>
+<nav class="shell cj-refresh-related" aria-label="More about CodeJet">
+    <span>Explore more</span>
+    {% for link in page.related_links %}<a href="{{ campaign_url(link.href) }}">{{ link.label }}</a>{% endfor %}
+</nav>
