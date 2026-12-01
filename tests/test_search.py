@@ -1,6 +1,7 @@
 """Public discovery, attribution, and proxy regression checks. No external I/O."""
 from html.parser import HTMLParser
 import json
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -121,7 +122,14 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(len(forms), 1)
         self.assertEqual(forms[0]['action'], '/send_email')
         self.assertEqual(forms[0]['method'], 'post')
-        self.assertIn('grecaptcha', body)
+        # The actual execute() call is in the existing external JS asset,
+        # not inline in the Jinja-rendered HTML. Check both halves.
+        self.assertIn("www.google.com/recaptcha/api.js?render=", body)
+        self.assertEqual(len(doc.matching("input", name="g-recaptcha-response")), 1)
+        self.assertIn("codejet-demo.js", body)
+        demo_js = (Path(__file__).resolve().parents[1] /
+                   "static/assets/js/codejet-demo.js").read_text(encoding="utf-8")
+        self.assertIn("window.grecaptcha.execute", demo_js)
         self.assertNotIn('href="/#contact"', body)
         self.assertIn('name="utm_source" value="google"', body)
         self.assertIn('name="utm_campaign" value="retail_analytics"', body)

@@ -6,6 +6,10 @@
 {% endif %}
 {% endblock %}
 {% block content %}
+{% if page_path == '/retail-analytics-software' %}
+{% include 'search/_retail_compact_landing.html' %}
+{% else %}
+
 <section class="hero shell{% if page_path == '/retail-analytics-software' %} retail-landing-hero{% endif %}">
     <div class="hero-copy">
         <p class="eyebrow">{{ page.eyebrow }}</p>
@@ -67,6 +71,7 @@
     <div class="actions"><a class="button primary" href="{% if page_path == '/retail-analytics-software' %}#retail-video{% else %}{{ campaign_url('/demo') }}{% endif %}">See CodeJet in action</a><a class="text-link" href="{% if page_path == '/retail-analytics-software' %}#demo-contact{% else %}{{ campaign_url('/#contact') }}{% endif %}">Discuss your use case</a></div>
 </section>
 <nav class="shell related" aria-label="Related reading"><h2>Explore more</h2>{% for link in page.related_links %}<a href="{{ campaign_url(link.href) }}">{{ link.label }}</a>{% endfor %}</nav>
+{% endif %}
 {% endblock %}
 
 {% block scripts %}
