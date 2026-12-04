@@ -3,6 +3,12 @@
 Prepared November 12, 2026 for `jdbroach90/stellar_V2`.
 Base reviewed: `730d80f162758c9e038855dd4b7a9c4795067ea7`.
 
+> Historical setup instructions. For current behavior and the December 2026
+> journey upgrade, see [Session journeys](SESSION_JOURNEYS.md). The production
+> branch is `master`. Current video pages require a click to play and keep the
+> visitor on the page at video completion; the former automatic redirect and
+> visible privacy-footer descriptions below no longer describe the current UI.
+
 ## What this adds
 
 The existing Flask site serves `/demo`, which embeds Cloudflare Stream video

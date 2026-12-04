@@ -28,7 +28,7 @@ The public pages render without production secrets. Contact delivery and protect
 
 ```text
 python -m unittest discover -s tests -v
-node --test tests/test_analytics_client.js
+node --test tests/test_analytics_client.js tests/test_demo_funnel.js tests/test_journey_client.js
 python -m unittest discover -s growth/tools -p "test_*.py" -v
 python growth/campaigns/build_campaign_assets.py --check
 python scripts/check_search.py --local
@@ -46,6 +46,7 @@ This performs public read-only GETs. See [the launch guide](growth/docs/LAUNCH_G
 
 ## Existing operations
 
+- [Session journeys and event history](SESSION_JOURNEYS.md)
 - [Front Door configuration](FRONT_DOOR_SETUP.md)
 - [Private first-party analytics setup](DEMO_ANALYTICS_SETUP.md)
 - [Current release and discovery instructions](growth/docs/LAUNCH_GUIDE.md)

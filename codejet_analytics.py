@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import io
 import ipaddress
+import json
 import math
 import os
 import re
@@ -25,6 +26,7 @@ from flask import Blueprint, Response, current_app, g, jsonify, render_template,
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from werkzeug.exceptions import HTTPException
 from codejet_seo import TRACKED_PAGES
+from codejet_journey import EVENT_CSV_FIELDS, build_journey
 
 
 VIDEO_ID = "38ccab99e8156adae4abcfbb1d36cc0f"
@@ -32,7 +34,28 @@ TOKEN_TTL = 4 * 60 * 60
 MAX_BODY_BYTES = 4096
 RATE_PER_MINUTE = 120
 UTM_KEYS = ("utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term")
-EVENT_TYPES = {"video_started", "video_progress", "video_ended"}
+LEGACY_EVENT_TYPES = {"video_started", "video_progress", "video_ended"}
+VIDEO_EVENT_TYPES = LEGACY_EVENT_TYPES | {
+    "video_play_requested", "video_paused", "video_resumed", "video_seeked",
+}
+EVENT_TYPES = VIDEO_EVENT_TYPES | {
+    "page_heartbeat", "page_hidden", "page_visible", "page_exit", "page_restored",
+    "navigation", "form_impression", "form_started", "form_submit_attempt",
+}
+JOURNEY_EVENT_LIMIT = 5000
+PATH_ANCHORS = {"contact", "demo-contact", "retail-video", "main-content", "intro",
+                "first", "second", "cta", "wrapper", "top"}
+CONTEXT_REQUIRED = {"page_view_id", "sequence", "client_time_ms", "elapsed_seconds",
+                    "visible_seconds", "visibility", "path"}
+CONTEXT_ENUMS = {
+    "visibility": {"visible", "hidden"},
+    "navigation_type": {"navigate", "reload", "back_forward", "restore", "unknown"},
+    "navigation_cause": {"link_click", "video_end", "form_submit", "history", "unknown"},
+    "initiator": {"manual", "automatic", "unknown"},
+    "form_id": {"contact"},
+    "interaction": {"play_button", "replay_button", "unknown"},
+}
+CONTEXT_FIELDS = CONTEXT_REQUIRED | set(CONTEXT_ENUMS) | {"target_path", "source_path"}
 REPORT_FIELDS = (
     "visit_id", "first_seen_utc", "last_seen_utc", "first_public_ip", "last_public_ip",
     "ip_source", "landing_page", "page_views", "demo_page_views", "video_started",
@@ -78,7 +101,8 @@ def _settings():
         raise AnalyticsError(503, "Analytics requires an absolute database path.")
     db_path = Path(db_value)
     static_path = Path(current_app.static_folder or current_app.root_path).resolve()
-    if db_path.is_symlink() or db_path.resolve().is_relative_to(static_path):
+    if (db_path.is_symlink() or (db_path.exists() and not db_path.is_file())
+            or db_path.resolve().is_relative_to(static_path)):
         raise AnalyticsError(503, "Analytics database path is unsafe.")
     try:
         retention = int(c.get("CJ_ANALYTICS_RETENTION_DAYS", 30))
@@ -168,7 +192,8 @@ def _private_response(response):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Robots-Tag"] = "noindex, nofollow"
     response.headers["Referrer-Policy"] = "no-referrer"
-    if request.endpoint in {"cj_analytics.report", "cj_analytics.report_csv"}:
+    if request.endpoint in {"cj_analytics.report", "cj_analytics.report_csv",
+                            "cj_analytics.journey", "cj_analytics.journey_csv"}:
         response.headers["Content-Security-Policy"] = (
             "default-src 'none'; style-src 'unsafe-inline'; "
             "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
@@ -257,6 +282,15 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS events_visit_time ON events(visit_id, received_at);
 CREATE INDEX IF NOT EXISTS events_time ON events(received_at);
+-- Additive extension: existing event rows and the original aggregate CSV stay intact.
+CREATE TABLE IF NOT EXISTS event_details (
+    event_id TEXT PRIMARY KEY REFERENCES events(event_id) ON DELETE CASCADE,
+    page_view_id TEXT NOT NULL,
+    client_time_ms REAL,
+    sequence INTEGER,
+    details_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS event_details_page ON event_details(page_view_id);
 CREATE TABLE IF NOT EXISTS rate_limits (
     bucket TEXT NOT NULL, minute INTEGER NOT NULL, hits INTEGER NOT NULL,
     PRIMARY KEY (bucket, minute)
@@ -311,28 +345,97 @@ def _rate_limit(connection, s, ip, now):
 
 
 def _insert_event(connection, event_id, visit_id, now, event_type, page, ip, source,
-                  video_id=None, position=None, duration=None, played=None):
+                  video_id=None, position=None, duration=None, played=None, context=None):
     previous = connection.execute(
-        "SELECT visit_id,event_type FROM events WHERE event_id=?", (event_id,)
+        "SELECT visit_id,event_type,page FROM events WHERE event_id=?", (event_id,)
     ).fetchone()
     if previous:
-        if previous["visit_id"] != visit_id or previous["event_type"] != event_type:
+        if (previous["visit_id"] != visit_id or previous["event_type"] != event_type
+                or previous["page"] != page):
             raise AnalyticsError(409, "Event identifier already used.")
         return False
     connection.execute(
-        "INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO events(event_id,visit_id,received_at,event_type,page,video_id,client_ip,"
+        "ip_source,position_seconds,duration_seconds,played_seconds) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         (event_id, visit_id, now, event_type, page, video_id, ip, source, position, duration, played),
     )
+    if context:
+        connection.execute(
+            "INSERT INTO event_details(event_id,page_view_id,client_time_ms,sequence,details_json) "
+            "VALUES (?,?,?,?,?)",
+            (event_id, context["page_view_id"], context.get("client_time_ms"),
+             context.get("sequence"), json.dumps(context, separators=(",", ":"))),
+        )
     return True
+
+
+def _journey_path(value, *, page=None, destination=False):
+    """Only public route names and known section IDs; never arbitrary URL/query data."""
+    value = _text(value, 180)
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        raise AnalyticsError(400, "Invalid journey path.") from None
+    paths = (*TRACKED_PAGES, "/send_email") if destination else TRACKED_PAGES
+    if (parts.scheme or parts.netloc or parts.query or "?" in value or "\\" in value
+            or parts.path not in paths or (page is not None and parts.path != page)
+            or (parts.fragment and parts.fragment not in PATH_ANCHORS)):
+        raise AnalyticsError(400, "Invalid journey path.")
+    return parts.path + ("#" + parts.fragment if parts.fragment else "")
+
+
+def _context(value, page, *, page_event_id=None):
+    if value is None:
+        return None
+    if (not isinstance(value, dict) or set(value) - CONTEXT_FIELDS
+            or CONTEXT_REQUIRED - set(value)):
+        raise AnalyticsError(400, "Invalid journey context.")
+    result = dict(value)
+    result["page_view_id"] = _uuid(value["page_view_id"])
+    if page_event_id is not None and result["page_view_id"] != page_event_id:
+        raise AnalyticsError(400, "Page identifiers must match.")
+    sequence = value["sequence"]
+    if isinstance(sequence, bool) or not isinstance(sequence, int) or not 0 <= sequence <= 1000000:
+        raise AnalyticsError(400, "Invalid journey sequence.")
+    client_time = value["client_time_ms"]
+    if (isinstance(client_time, bool) or not isinstance(client_time, (int, float))
+            or not 946684800000 <= client_time <= 4102444800000):
+        raise AnalyticsError(400, "Invalid journey timestamp.")
+    for key in ("elapsed_seconds", "visible_seconds"):
+        result[key] = _metric(value[key])
+        if result[key] is None:
+            raise AnalyticsError(400, "Invalid journey duration.")
+    if result["visible_seconds"] > result["elapsed_seconds"] + 0.01:
+        raise AnalyticsError(400, "Visible time exceeds observed page time.")
+    for key, allowed in CONTEXT_ENUMS.items():
+        if key in value and (not isinstance(value[key], str) or value[key] not in allowed):
+            raise AnalyticsError(400, "Invalid journey context.")
+    result["path"] = _journey_path(value["path"], page=page)
+    for key in ("target_path", "source_path"):
+        if key in value:
+            result[key] = _journey_path(value[key], destination=key == "target_path")
+    return result
+
+
+def _check_page_context(connection, visit_id, page, context):
+    if context is None:
+        return
+    row = connection.execute(
+        "SELECT visit_id,page,event_type FROM events WHERE event_id=?", (context["page_view_id"],)
+    ).fetchone()
+    if not row or row["visit_id"] != visit_id or row["page"] != page or row["event_type"] != "page_view":
+        raise AnalyticsError(400, "Journey page does not belong to this visit.")
 
 
 @bp.post("/_cj/analytics/visit")
 def visit():
     s = g.cj_analytics_settings
-    data = _json({"event_id", "page", "visit_token", "campaign", "referrer_host"}, {"event_id", "page"})
+    data = _json({"event_id", "page", "visit_token", "campaign", "referrer_host", "context"},
+                 {"event_id", "page"})
     event_id = _uuid(data["event_id"])
     if not isinstance(data["page"], str) or data["page"] not in TRACKED_PAGES:
         raise AnalyticsError(400, "Invalid analytics page.")
+    context = _context(data.get("context"), data["page"], page_event_id=event_id)
     campaign = data.get("campaign", {})
     if not isinstance(campaign, dict) or set(campaign) - set(UTM_KEYS):
         raise AnalyticsError(400, "Invalid campaign.")
@@ -367,7 +470,8 @@ def visit():
                 "INSERT INTO visits VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (visit_id, now, now, ip, ip, source, data["page"], *campaign_values, referrer, bot),
             )
-        inserted = _insert_event(connection, event_id, visit_id, now, "page_view", data["page"], ip, source)
+        inserted = _insert_event(connection, event_id, visit_id, now, "page_view", data["page"],
+                                 ip, source, context=context)
         if inserted:
             connection.execute(
                 "UPDATE visits SET last_seen=?,last_ip=? WHERE visit_id=?", (now, ip, visit_id)
@@ -390,16 +494,24 @@ def event():
     s = g.cj_analytics_settings
     data = _json(
         {"event_id", "visit_token", "event_type", "page", "video_id",
-         "position_seconds", "duration_seconds", "played_seconds"},
-        {"event_id", "visit_token", "event_type", "page", "video_id"},
+         "position_seconds", "duration_seconds", "played_seconds", "context"},
+        {"event_id", "visit_token", "event_type", "page"},
     )
     event_id = _uuid(data["event_id"])
     visit_id = _visit_id(data["visit_token"], s)
     if (not isinstance(data["event_type"], str) or data["event_type"] not in EVENT_TYPES
             or not isinstance(data["page"], str)
-            or data["page"] not in {"/demo", "/retail-analytics-software"}
-            or data["video_id"] != VIDEO_ID):
-        raise AnalyticsError(400, "Invalid video event.")
+            or data["page"] not in TRACKED_PAGES):
+        raise AnalyticsError(400, "Invalid analytics event.")
+    is_video = data["event_type"] in VIDEO_EVENT_TYPES
+    if is_video:
+        if data["page"] not in {"/demo", "/retail-analytics-software"} or data.get("video_id") != VIDEO_ID:
+            raise AnalyticsError(400, "Invalid video event.")
+    elif any(key in data for key in ("video_id", "position_seconds", "duration_seconds", "played_seconds")):
+        raise AnalyticsError(400, "Playback metrics require a video event.")
+    context = _context(data.get("context"), data["page"])
+    if data["event_type"] not in LEGACY_EVENT_TYPES and context is None:
+        raise AnalyticsError(400, "Journey context required.")
     position = _metric(data.get("position_seconds"))
     duration = _metric(data.get("duration_seconds"))
     played = _metric(data.get("played_seconds"))
@@ -414,13 +526,67 @@ def event():
         _rate_limit(connection, s, ip, now)
         if not connection.execute("SELECT 1 FROM visits WHERE visit_id=?", (visit_id,)).fetchone():
             raise AnalyticsError(401, "Visit token is invalid or expired.")
+        _check_page_context(connection, visit_id, data["page"], context)
         inserted = _insert_event(connection, event_id, visit_id, now, data["event_type"], data["page"],
-                                 ip, source, VIDEO_ID, position, duration, played)
+                                 ip, source, VIDEO_ID if is_video else None,
+                                 position, duration, played, context=context)
         if inserted:
             connection.execute(
                 "UPDATE visits SET last_seen=?,last_ip=? WHERE visit_id=?", (now, ip, visit_id)
             )
     return Response(status=204)
+
+
+def record_form_submission(form_data):
+    """Best-effort acceptance event, called only after the contact mail is accepted.
+
+    The browser cannot emit this event through /event. Only opaque visit/page
+    identifiers are read; no submitted field values enter analytics. An analytics
+    outage, privacy signal or expired token must never change contact delivery.
+    """
+    if not _enabled(current_app.config.get("CJ_ANALYTICS_ENABLED", False)):
+        return
+    if request.headers.get("Sec-GPC") == "1" or request.headers.get("DNT") == "1":
+        return
+    token = form_data.get("cj_analytics_visit_token", "")
+    page_view_id = form_data.get("cj_analytics_page_view_id", "")
+    submission_id = form_data.get("cj_analytics_submission_id", "")
+    if not token or not page_view_id or not submission_id:
+        return
+    try:
+        s = _settings()
+        if (request.headers.get("Origin") not in s["origins"]
+                or request.headers.get("Sec-Fetch-Site") == "cross-site"):
+            return
+        visit_id = _visit_id(token, s)
+        page_view_id = _uuid(page_view_id)
+        submission_id = _uuid(submission_id)
+        now = time.time()
+        with _database(s) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            _prune(connection, s, now)
+            page_row = connection.execute(
+                "SELECT page,client_ip,ip_source FROM events "
+                "WHERE event_id=? AND visit_id=? AND event_type='page_view'",
+                (page_view_id, visit_id),
+            ).fetchone()
+            if not page_row or page_row["page"] not in {"/", "/demo", "/retail-analytics-software"}:
+                return
+            # Front Door's analytics origin-secret rule covers /_cj/*, not the
+            # contact route. Reuse the bound page's previously authenticated
+            # network context; never trust an IP header on this form request.
+            ip, source = page_row["client_ip"], page_row["ip_source"]
+            # Stable across a repeated delivery of the same logical form submission.
+            event_id = str(uuid.uuid5(uuid.UUID(visit_id), "contact:" + submission_id))
+            context = {"page_view_id": page_view_id, "path": page_row["page"],
+                       "form_id": "contact", "navigation_cause": "form_submit",
+                       "target_path": "/send_email", "initiator": "unknown"}
+            if _insert_event(connection, event_id, visit_id, now, "form_submitted", page_row["page"],
+                             ip, source, context=context):
+                connection.execute("UPDATE visits SET last_seen=? WHERE visit_id=?", (now, visit_id))
+    except Exception:
+        # Do not print tokens, IPs, form contents or provider details.
+        current_app.logger.warning("Contact accepted; optional journey recording unavailable")
 
 
 def _admin():
@@ -446,14 +612,19 @@ def _iso(timestamp):
     return datetime.fromtimestamp(timestamp, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-def _report_data():
-    s = g.cj_analytics_settings
+def _report_days():
     try:
         days = int(request.args.get("days", "7"))
         if not 1 <= days <= 90:
             raise ValueError
     except ValueError:
         raise AnalyticsError(400, "Days must be 1 to 90.") from None
+    return days
+
+
+def _report_data():
+    s = g.cj_analytics_settings
+    days = _report_days()
     now = time.time()
     since = now - min(days, s["retention"]) * 86400
     with _database(s) as connection:
@@ -533,6 +704,57 @@ def report_csv():
     response = Response("\ufeff" + output.getvalue(), mimetype="text/csv")
     response.headers["Content-Disposition"] = 'attachment; filename="codejet-demo-visits.csv"'
     if truncated:
+        response.headers["X-CodeJet-Report-Truncated"] = "true"
+    return response
+
+
+def _journey_data(visit_id):
+    visit_id = _uuid(visit_id)
+    s = g.cj_analytics_settings
+    with _database(s) as connection:
+        _prune(connection, s, time.time())
+        visit_row = connection.execute("SELECT * FROM visits WHERE visit_id=?", (visit_id,)).fetchone()
+        records = connection.execute(
+            "SELECT e.rowid AS storage_order,e.*,d.page_view_id,d.client_time_ms,d.sequence,d.details_json "
+            "FROM events e LEFT JOIN event_details d ON d.event_id=e.event_id "
+            "WHERE e.visit_id=? ORDER BY e.received_at,e.rowid LIMIT ?",
+            (visit_id, JOURNEY_EVENT_LIMIT + 1),
+        ).fetchall()
+    if visit_row is None:
+        # Commit retention cleanup before returning 404 for an expired visit.
+        raise AnalyticsError(404, "This visit was not found or is outside stored retention.")
+    return build_journey(visit_row, records[:JOURNEY_EVENT_LIMIT], retention=s["retention"],
+                         truncated=len(records) > JOURNEY_EVENT_LIMIT)
+
+
+@bp.get("/_cj/analytics/visits/<visit_id>")
+def journey(visit_id):
+    denied = _admin()
+    if denied is not None:
+        return denied
+    return render_template("demo_analytics_journey.html", journey=_journey_data(visit_id),
+                           days=_report_days())
+
+
+@bp.get("/_cj/analytics/visits/<visit_id>/events.csv")
+def journey_csv(visit_id):
+    denied = _admin()
+    if denied is not None:
+        return denied
+    data = _journey_data(visit_id)
+    output = io.StringIO(newline="")
+    writer = csv.DictWriter(output, fieldnames=EVENT_CSV_FIELDS, lineterminator="\r\n")
+    writer.writeheader()
+    for event in data["events"]:
+        row = {**event["context"], **{key: event.get(key) for key in (
+            "event_id", "visit_id", "page_view_id", "event_type", "page", "path",
+            "timestamp_utc", "received_at_utc", "client_at_utc", "time_source", "page_association", "sequence",
+            "position_seconds", "duration_seconds", "played_seconds",
+        )}}
+        writer.writerow({key: _csv_cell(row.get(key)) for key in EVENT_CSV_FIELDS})
+    response = Response("\ufeff" + output.getvalue(), mimetype="text/csv")
+    response.headers["Content-Disposition"] = 'attachment; filename="codejet-session-events.csv"'
+    if data["truncated"]:
         response.headers["X-CodeJet-Report-Truncated"] = "true"
     return response
 
