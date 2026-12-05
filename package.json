@@ -3,6 +3,6 @@
   "private": true,
   "scripts": {
     "dev": ".venv/bin/python scripts/dev_preview.py",
-    "test": "node --test tests/test_analytics_client.js"
+    "test": "node --test tests/test_analytics_client.js tests/test_demo_funnel.js tests/test_journey_client.js"
   }
 }

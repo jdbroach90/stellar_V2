@@ -106,8 +106,10 @@ class SearchTests(unittest.TestCase):
         players = doc.matching('iframe', id='stream-player')
         self.assertEqual(len(players), 1)
         options = parse_qs(urlsplit(players[0]['src']).query)
-        self.assertEqual(options['autoplay'], ['false'])
-        self.assertEqual(options['muted'], ['false'])
+        # Stream requires the autoplay flag to be absent for click-to-play.
+        self.assertNotIn('autoplay', options)
+        self.assertNotIn('muted', options)
+        self.assertEqual(options['preload'], ['metadata'])
         self.assertEqual(options['startTime'], ['0'])
         self.assertEqual(options.get('loop'), None)
         self.assertEqual(len(doc.matching('button', id='demo-play')), 1)

@@ -111,7 +111,13 @@ test('homepage sends only allowlisted campaign metadata and a referrer hostname'
     assert.deepEqual(body.campaign, {utm_source: 'mailer', utm_campaign: 'november'});
     assert.equal(body.referrer_host, 'ref.example');
     assert.equal(JSON.stringify(body).includes('private'), false);
-    assert.deepEqual(Object.keys(body).sort(), ['campaign', 'event_id', 'page', 'referrer_host']);
+    assert.deepEqual(Object.keys(body).sort(), ['campaign', 'context', 'event_id', 'page', 'referrer_host']);
+    assert.deepEqual(Object.keys(body.context).sort(), ['client_time_ms', 'elapsed_seconds',
+        'initiator', 'navigation_cause', 'navigation_type', 'page_view_id', 'path', 'sequence',
+        'visibility', 'visible_seconds']);
+    assert.equal(body.context.page_view_id, body.event_id);
+    assert.equal(body.context.path, '/');
+    assert.equal(body.context.sequence, 0);
 });
 
 test('playing after buffering or seeking produces one start per player load', async () => {
@@ -287,6 +293,8 @@ test('expiry while the page is open also clears inherited campaign on renewal', 
     await h.settle();
     const visits = h.calls.filter(c => c.url.endsWith('/visit'));
     assert.equal(visits.length, 2);
+    assert.equal(visits[1].body.event_id, visits[0].body.event_id);
+    assert.deepEqual(visits[1].body.context, visits[0].body.context);
     assert.deepEqual(visits[1].body.campaign, {});
     assert.equal(visits[1].body.visit_token, undefined);
 });

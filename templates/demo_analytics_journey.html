@@ -1,0 +1,264 @@
+{% macro duration(value, missing='Not recorded') -%}
+  {%- if value is none -%}{{ missing }}
+  {%- elif value >= 3600 -%}{{ (value // 3600)|int }}h {{ ((value % 3600) // 60)|int }}m {{ '%.1f'|format(value % 60) }}s
+  {%- elif value >= 60 -%}{{ (value // 60)|int }}m {{ '%.1f'|format(value % 60) }}s
+  {%- else -%}{{ '%.1f'|format(value) }}s
+  {%- endif -%}
+{%- endmacro %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>CodeJet | Session journey</title>
+  <style>
+    :root { color-scheme:light; --red:#d52027; --ink:#15171a; --muted:#59616d; --line:#d8dce2; --surface:#fff; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:#f4f5f7; color:var(--ink); font:16px/1.55 system-ui,sans-serif; }
+    header { background:var(--ink); color:#fff; border-top:5px solid var(--red); padding:26px 4vw; }
+    header p { margin:6px 0 0; color:#c5c9d0; }
+    h1 { font-size:30px; line-height:1.25; margin:0; }
+    h2 { font-size:23px; line-height:1.3; margin:0 0 12px; }
+    h3 { font-size:18px; margin:0 0 10px; }
+    p { margin:0 0 14px; }
+    main { max-width:1440px; margin:0 auto; padding:24px 4vw 44px; }
+    a { color:#a6141a; text-underline-offset:3px; }
+    a:focus-visible, summary:focus-visible, [tabindex]:focus-visible { outline:3px solid var(--red); outline-offset:4px; }
+    nav { display:flex; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:24px; }
+    .button { display:inline-block; padding:9px 14px; background:#fff; border:1px solid var(--line); border-radius:6px; text-decoration:none; font-weight:650; }
+    .primary { background:var(--red); color:#fff; border-color:var(--red); }
+    .muted, small { color:var(--muted); }
+    small { font-size:14px; }
+    .note { max-width:1100px; color:var(--muted); }
+    .notice { padding:16px 18px; border:1px solid #e4c887; border-left:4px solid #a76a00; background:#fff7e7; border-radius:6px; margin:0 0 22px; }
+    .notice p { margin:4px 0 0; }
+    .cards { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; margin:0 0 24px; }
+    .card { background:var(--surface); padding:19px; border:1px solid var(--line); border-radius:8px; }
+    .card .label { display:block; color:var(--muted); font-size:14px; font-weight:650; }
+    .card strong { display:block; font-size:30px; line-height:1.3; margin:7px 0; }
+    .card small { display:block; }
+    .card .text-value { font-size:22px; }
+    .panel { background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:22px; margin-bottom:24px; }
+    .metadata, .signals { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px 24px; margin:0; }
+    dl > div { min-width:0; }
+    dt { font-size:14px; font-weight:650; color:var(--muted); margin-bottom:3px; }
+    dd { margin:0; overflow-wrap:anywhere; }
+    .wide { grid-column:1/-1; }
+    .session-id { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:14px; }
+    .section { margin-bottom:28px; }
+    .table-wrap { overflow:auto; border:1px solid var(--line); border-radius:8px; background:var(--surface); }
+    table { width:100%; border-collapse:collapse; font-size:14px; }
+    caption { padding:14px 16px; text-align:left; background:#fff; color:var(--muted); }
+    th,td { padding:14px; text-align:left; border-bottom:1px solid #e8eaed; vertical-align:top; }
+    th { background:#edf0f3; white-space:nowrap; }
+    th[scope=row] { background:#fff; }
+    tbody tr:last-child > * { border-bottom:0; }
+    .path { min-width:190px; max-width:440px; overflow-wrap:anywhere; font-family:ui-monospace,SFMono-Regular,Consolas,monospace; }
+    .time { white-space:nowrap; }
+    .stack { display:block; margin-top:4px; }
+    .tag { display:inline-block; font-size:14px; font-weight:650; padding:2px 8px; border:1px solid #d4d9df; border-radius:4px; background:#f2f4f6; color:#424b57; }
+    .legacy { background:#fff7e7; color:#795000; border-color:#e4c887; }
+    .timeline { list-style:none; padding:0; margin:18px 0 0; }
+    .timeline > li { border:1px solid var(--line); border-left:4px solid #697481; background:#fff; border-radius:6px; margin-bottom:10px; }
+    .timeline > .event-video { border-left-color:#6a5a9c; }
+    .timeline > .event-form { border-left-color:#26765c; }
+    .timeline > .event-navigation { border-left-color:#ba252b; }
+    details > summary { cursor:pointer; padding:14px 16px; }
+    details > summary::marker { color:#68717d; }
+    .event-heading { font-weight:650; }
+    .event-meta { display:block; margin:5px 0 0 19px; font-size:14px; color:var(--muted); }
+    .event-body { padding:0 18px 16px 35px; }
+    .event-body p { margin-bottom:10px; overflow-wrap:anywhere; }
+    .event-body dl { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px 20px; margin:12px 0 0; font-size:14px; }
+    .empty { padding:25px; background:#fff; color:var(--muted); border:1px solid var(--line); border-radius:6px; }
+    .footnote { font-size:14px; color:var(--muted); margin:12px 0 0; }
+    @media (max-width:1000px) { .cards { grid-template-columns:repeat(2,minmax(0,1fr)); } .metadata,.signals { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+    @media (max-width:600px) {
+      main { padding:20px 4vw 32px; } h1 { font-size:26px; } h2 { font-size:21px; }
+      .panel { padding:17px; } .cards { gap:10px; } .card { padding:14px; } .card strong { font-size:25px; }
+      .metadata,.signals,.event-body dl { grid-template-columns:1fr; } .event-body { padding-left:20px; }
+      nav .button { flex:1 1 auto; text-align:center; }
+    }
+    @media print {
+      body { background:#fff; } header { background:#fff; color:#15171a; } header p { color:#59616d; }
+      nav { display:none; } main { max-width:none; padding:20px 0; } .table-wrap { overflow:visible; }
+      .card,.panel,.timeline > li { break-inside:avoid; } .path { min-width:0; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>CodeJet · Session journey</h1>
+    <p>Private report · Recorded events in UTC</p>
+  </header>
+  <main>
+    <nav aria-label="Journey controls">
+      <a class="button" href="{{ url_for('cj_analytics.report', days=days) }}">Back to analytics</a>
+      <a class="button primary" href="{{ url_for('cj_analytics.journey_csv', visit_id=journey.visit.visit_id) }}">Download journey CSV</a>
+      <span class="muted">Stored retention: {{ journey.retention }} days</span>
+    </nav>
+
+    {% if journey.truncated %}
+    <div class="notice" role="status">
+      <strong>This journey has more events than this report can display.</strong>
+      <p>The first 5,000 retained events are shown; later events are omitted here and from this journey's CSV.
+        The sequence and event-derived totals below cover that portion of history. The session totals in the main analytics report may cover more activity.</p>
+    </div>
+    {% endif %}
+    {% if journey.summary.legacy_pages %}
+    <div class="notice">
+      <strong>Earlier tracking has limited detail.</strong>
+      <p>Saved page and video events are shown for {{ journey.summary.legacy_pages }} earlier page open{{ '' if journey.summary.legacy_pages == 1 else 's' }}.
+        That version did not record manual versus automatic navigation, form activity, or visible time.
+        Missing details cannot be reconstructed from a page count.</p>
+    </div>
+    {% endif %}
+
+    <section class="cards" aria-label="Session summary">
+      <div class="card">
+        <span class="label">Recorded page opens</span>
+        <strong>{{ journey.summary.page_views }}</strong>
+        <small>{{ journey.summary.enhanced_pages }} with enhanced tracking · {{ journey.summary.legacy_pages }} earlier</small>
+      </div>
+      <div class="card">
+        <span class="label">Maximum video coverage</span>
+        {% if journey.summary.max_coverage_percent is not none %}
+        <strong>{{ journey.summary.max_coverage_percent }}%</strong>
+        {% else %}
+        <strong class="text-value">Not recorded</strong>
+        {% endif %}
+        <small>End reached: {{ 'Yes' if journey.summary.end_reached else 'No event recorded' }}</small>
+      </div>
+      <div class="card">
+        <span class="label">Accepted contact forms</span>
+        <strong>{{ journey.summary.form_submissions }}</strong>
+        <small>Server validation and SMTP acceptance recorded</small>
+      </div>
+      <div class="card">
+        <span class="label">Recorded visible time</span>
+        <strong class="text-value">{{ duration(journey.summary.visible_seconds) }}</strong>
+        <small>Time the tab reported being visible</small>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="session-heading">
+      <h2 id="session-heading">Session details</h2>
+      <dl class="metadata">
+        <div><dt>First seen (UTC)</dt><dd>{{ journey.visit.first_seen_utc }}</dd></div>
+        <div><dt>Last seen (UTC)</dt><dd>{{ journey.visit.last_seen_utc }}</dd></div>
+        <div><dt>Observed session span</dt><dd>{{ duration(journey.summary.elapsed_seconds) }}</dd></div>
+        <div><dt>First public IP</dt><dd>{{ journey.visit.first_public_ip or 'Not recorded' }}</dd></div>
+        <div><dt>Last public IP</dt><dd>{{ journey.visit.last_public_ip or 'Not recorded' }}</dd></div>
+        <div><dt>IP source</dt><dd>{{ journey.visit.ip_source or 'Not recorded' }}</dd></div>
+        <div><dt>Campaign</dt><dd>{{ journey.visit.utm_campaign or 'Unattributed' }}</dd></div>
+        <div><dt>Source / medium</dt><dd>{{ journey.visit.utm_source or 'Not recorded' }} / {{ journey.visit.utm_medium or 'Not recorded' }}</dd></div>
+        <div><dt>Referrer host</dt><dd>{{ journey.visit.referrer_host or 'Not recorded' }}</dd></div>
+        {% if journey.visit.utm_content %}<div><dt>Campaign content</dt><dd>{{ journey.visit.utm_content }}</dd></div>{% endif %}
+        {% if journey.visit.utm_term %}<div><dt>Campaign term</dt><dd>{{ journey.visit.utm_term }}</dd></div>{% endif %}
+        <div><dt>Automated-traffic flag</dt><dd>{{ 'Possible bot / preview' if journey.visit.probable_bot else 'Not flagged; human identity is unverified' }}</dd></div>
+        <div class="wide"><dt>Landing path</dt><dd>{{ journey.visit.landing_page or 'Not recorded' }}</dd></div>
+        <div class="wide"><dt>Session ID</dt><dd class="session-id">{{ journey.visit.visit_id }}</dd></div>
+      </dl>
+      <p class="footnote">An IP identifies a network address, not a verified person or company. A session groups activity within a browser tab.
+        Observed session span runs from the first to last received activity; it is not a measurement of attention.</p>
+    </section>
+
+    <section class="panel" aria-labelledby="signals-heading">
+      <h2 id="signals-heading">Video and form activity</h2>
+      <dl class="signals">
+        <div><dt>Video started</dt><dd>{{ 'Yes' if journey.summary.video_started else 'No event recorded' }}</dd></div>
+        <div><dt>Maximum played media</dt><dd>{{ duration(journey.summary.max_played_seconds) }}</dd></div>
+        <div><dt>Form viewed</dt><dd>{{ journey.summary.form_impressions }} recorded</dd></div>
+        <div><dt>Form input started</dt><dd>{{ journey.summary.form_starts }} recorded</dd></div>
+        <div><dt>Form submission attempted</dt><dd>{{ journey.summary.form_attempts }} recorded</dd></div>
+        <div><dt>Form accepted</dt><dd>{{ journey.summary.form_submissions }} recorded</dd></div>
+      </dl>
+      <p class="footnote">Coverage comes from the player's reported played ranges; reaching the end can include seeking.
+        Playback and visible-tab time do not establish active attention. Form acceptance means server validation and SMTP acceptance,
+        not confirmed mailbox delivery. No event recorded does not prove an action never happened.</p>
+    </section>
+
+    <section class="section" aria-labelledby="pages-heading">
+      <h2 id="pages-heading">Page sequence</h2>
+      <p class="note">Separate page loads appear below. Same-page navigation, such as moving to the contact form, appears in the timeline.
+        Page paths omit arbitrary query data; recorded campaign tags appear in the session details.</p>
+      {% if journey.pages %}
+      <div class="table-wrap" role="region" aria-label="Scrollable page sequence" tabindex="0">
+        <table>
+          <caption>Pages ordered by their recorded opening events. Unknown navigation causes stay unknown.</caption>
+          <thead><tr>
+            <th scope="col">Page</th><th scope="col">Path / timing (UTC)</th><th scope="col">How it opened</th>
+            <th scope="col">Measured page time</th><th scope="col">Recorded history</th>
+          </tr></thead>
+          <tbody>
+          {% for page in journey.pages %}
+            <tr id="page-{{ page.number }}">
+              <th scope="row">{{ page.number }}</th>
+              <td><span class="path">{{ page.path or 'Path not recorded' }}</span>
+                <small class="stack">Opened: {{ page.opened_at_utc }} ({{ 'aligned' if page.time_source == 'aligned' else 'server' }})</small>
+                <small class="stack">Last received: {{ page.last_event_at_utc }}</small></td>
+              <td>{{ page.navigation_type_label or 'Unknown' }}<small class="stack">{{ page.navigation_cause_label or 'Cause not recorded' }}</small></td>
+              <td>Page time: {{ duration(page.elapsed_seconds, 'Not measured') }}
+                <small class="stack">Visible: {{ duration(page.visible_seconds, 'Not measured') }}</small>
+                <small class="stack">Observed event span: {{ duration(page.observed_span_seconds) }}</small></td>
+              <td><span class="tag{% if page.is_legacy %} legacy{% endif %}">{{ 'Earlier tracking' if page.is_legacy else 'Enhanced tracking' }}</span>
+                <small class="stack">{{ page.event_count }} event{{ '' if page.event_count == 1 else 's' }}</small></td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="empty">No page-opening events are available for this session. An aggregate page count alone cannot establish the path taken.</p>
+      {% endif %}
+      <p class="footnote">Page time and visible time use the last timing update received for each enhanced page; the final update can be interrupted.
+        Page time includes visible and hidden periods, but excludes time suspended in the browser's back-forward cache.
+        Observed event span is only the time between received events, not measured dwell time. Earlier pages have no measured page time.
+        Earlier events without page IDs are grouped under the preceding opening of the same path by server receipt order; that association is inferred.
+        A reload is a new page load; returning to a cached page can resume an existing load.</p>
+    </section>
+
+    <section class="section" aria-labelledby="events-heading">
+      <h2 id="events-heading">Event timeline</h2>
+      <p class="note">{{ journey.summary.event_count }} recorded event{{ '' if journey.summary.event_count == 1 else 's' }}.
+        Open an event for its details. Routine playback progress and timing updates start collapsed.</p>
+      {% if journey.events %}
+      <ol class="timeline">
+      {% for event in journey.events %}
+        <li class="event-{{ event.category }}">
+          <details{% if event.event_type not in ['video_progress', 'video_timeupdate', 'heartbeat', 'page_heartbeat', 'page_timing'] %} open{% endif %}>
+            <summary>
+              <span class="event-heading">{{ event.label }}</span>
+              <span class="event-meta">{{ event.timestamp_utc }} UTC · {{ 'Aligned browser timing' if event.time_source == 'aligned' else 'Server time' }} · +{{ duration(event.since_start_seconds) }}
+                {% if event.page_number is not none %} · Page {{ event.page_number }}{% if event.page_association == 'inferred' %} (inferred){% endif %}{% endif %}
+                {% if event.is_legacy %} · Earlier tracking{% endif %}</span>
+            </summary>
+            <div class="event-body">
+              {% if event.detail %}<p>{{ event.detail }}</p>{% endif %}
+              <dl>
+                <div><dt>Page</dt><dd>{% if event.page_number is not none %}<a href="#page-{{ event.page_number }}">Page {{ event.page_number }}</a>{% else %}Not associated{% endif %}
+                  {% if event.page_association == 'inferred' %}<span class="stack">Association inferred from server receipt order.</span>{% endif %}
+                  {% if event.path %}<span class="stack">{{ event.path }}</span>{% endif %}</dd></div>
+                <div><dt>Initiator</dt><dd>{{ event.initiator_label or 'Not recorded' }}</dd></div>
+                <div><dt>Server received (UTC)</dt><dd>{{ event.received_at_utc }}</dd></div>
+                {% if event.client_at_utc %}<div><dt>Browser-reported time (UTC)</dt><dd>{{ event.client_at_utc }}</dd></div>{% endif %}
+                <div><dt>Event type</dt><dd>{{ event.event_type }}</dd></div>
+              </dl>
+            </div>
+          </details>
+        </li>
+      {% endfor %}
+      </ol>
+      {% else %}
+      <p class="empty">No individual events are available for this session. Only the retained session summary can be shown.</p>
+      {% endif %}
+      <p class="footnote">Enhanced event times are estimated by aligning the browser's elapsed counters with server receipt times;
+        cache restorations start a new timing segment. Older events and accepted forms use server receipt time.
+        Raw browser clocks and receipt times remain available in each event and the CSV. Delayed or missing delivery can affect timing.
+        Browser reporting can be blocked or interrupted.
+        Manual and automatic labels describe only the cause actually recorded. Form field values are not collected in this journey.</p>
+    </section>
+  </main>
+</body>
+</html>

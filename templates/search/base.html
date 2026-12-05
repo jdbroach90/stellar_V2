@@ -46,7 +46,7 @@
     </footer>
     {% block scripts %}{% endblock %}
     {% if cj_analytics_enabled %}
-    <script defer src="{{ url_for('static', filename='assets/js/codejet-analytics.js') }}?v=20261125a"
+    <script defer src="{{ url_for('static', filename='assets/js/codejet-analytics.js') }}?v=20261204a"
             data-cj-analytics data-cj-page="{{ page_path }}"{% if page_path in ('/demo', '/retail-analytics-software') %} data-cj-video-id="{{ video_id }}"{% endif %}></script>
     {% endif %}
 </body>

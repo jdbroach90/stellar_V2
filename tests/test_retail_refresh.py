@@ -70,8 +70,10 @@ class RetailRefreshTests(unittest.TestCase):
         self.assertIn('codejet-demo.js', body)
         video = doc.items('iframe', id='stream-player')[0]
         options = parse_qs(urlsplit(video['src']).query)
-        self.assertEqual(options['autoplay'], ['false'])
-        self.assertEqual(options['muted'], ['false'])
+        # Stream treats an autoplay query flag as enabled even when its value is false.
+        self.assertNotIn('autoplay', options)
+        self.assertNotIn('muted', options)
+        self.assertEqual(options['preload'], ['metadata'])
         self.assertEqual(options['startTime'], ['0'])
         self.assertEqual(len(doc.items('form', id='codejet-demo-form')), 1)
         form = doc.items('form', id='codejet-demo-form')[0]

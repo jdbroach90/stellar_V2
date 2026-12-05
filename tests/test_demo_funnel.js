@@ -5,7 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const code = fs.readFileSync(path.join(__dirname, '..', 'static', 'assets', 'js', 'codejet-demo.js'), 'utf8');
 
-function page({ sdk = true, captchaAvailable = true, captchaToken = 'TOKEN', watchTracking = false } = {}) {
+function page({ sdk = true, captchaAvailable = true, captchaToken = 'TOKEN', watchTracking = false,
+  analyticsTracking = false, analyticsThrows = false, analyticsTag = false, privacy = {} } = {}) {
   const playerEvents = {};
   const endCard = { hidden: true };
   const replayEvents = {};
@@ -23,6 +24,7 @@ function page({ sdk = true, captchaAvailable = true, captchaToken = 'TOKEN', wat
   const captchaInput = { value: '' };
   const qualifiedInput = { value: '' };
   const watch = { now: Date.now(), played: 0, requests: [] };
+  const interactions = [];
   const error = { hidden: true };
   const form = {
     submitted: false,
@@ -44,10 +46,15 @@ function page({ sdk = true, captchaAvailable = true, captchaToken = 'TOKEN', wat
   const elements = { 'stream-player': {}, 'demo-video-ended': endCard, 'demo-replay': replay, 'demo-contact': contact, 'demo-play': playCover, 'demo-play-error': playError, 'demo-video-shell': videoShell };
   const document = {
     getElementById: id => elements[id],
-    querySelector: selector => selector === '[data-cj-demo-form]' ? form : null,
+    querySelector: selector => selector === '[data-cj-demo-form]' ? form :
+      selector === 'script[data-cj-analytics]' && analyticsTag ? {} : null,
     querySelectorAll: selector => selector === 'a[href="#demo-contact"]' ? [cta] : []
   };
   const window = {
+    codejetAnalytics: analyticsTracking ? {recordPlayRequest(interaction, event) {
+      if (analyticsThrows) throw Error('Optional telemetry unavailable');
+      interactions.push({interaction, trusted: event.isTrusted});
+    }} : undefined,
     Stream: sdk ? () => player : undefined,
     grecaptcha: captchaAvailable ? {
       ready(fn) { fn(); }, execute() { return Promise.resolve(captchaToken); }
@@ -61,9 +68,9 @@ function page({ sdk = true, captchaAvailable = true, captchaToken = 'TOKEN', wat
     } : undefined,
     setTimeout: (fn) => { fn(); }
   };
-  vm.runInNewContext(code, { window, document, Array, Date: {now:() => watch.now} });
+  vm.runInNewContext(code, { window, document, navigator: privacy, Array, Date: {now:() => watch.now} });
   return { window, document, player, playerEvents, endCard, replayEvents, replay,
-    contact, ctaEvents, playCover, playEvents, playError, videoShell, formEvents, form, submitButton, captchaInput, qualifiedInput, watch, error };
+    contact, ctaEvents, playCover, playEvents, playError, videoShell, formEvents, form, submitButton, captchaInput, qualifiedInput, watch, interactions, error };
 }
 
 test('the existing analytics player is exposed and the completion CTA appears', () => {
@@ -200,4 +207,37 @@ test('a form can still be submitted when video tracking is unavailable', async (
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(p.qualifiedInput.value, '');
   assert.equal(p.form.submitted, true);
+});
+
+test('only actual trusted poster and replay clicks reach the analytics bridge', () => {
+  const p = page({analyticsTracking: true});
+  p.playEvents.click({isTrusted: false});
+  p.playerEvents.playing();
+  assert.equal(p.interactions.length, 0);
+  p.playEvents.click({isTrusted: true});
+  p.replayEvents.click({isTrusted: true});
+  assert.deepEqual(p.interactions, [
+    {interaction: 'play_button', trusted: true}, {interaction: 'replay_button', trusted: true}
+  ]);
+});
+
+test('analytics bridge errors cannot interrupt deliberate playback or replay', () => {
+  const p = page({analyticsTracking: true, analyticsThrows: true});
+  p.playEvents.click({isTrusted: true});
+  p.replayEvents.click({isTrusted: true});
+  assert.equal(p.player.playCalls, 2);
+  assert.equal(p.playCover.hidden, true);
+});
+
+test('early trusted play requests stay bounded in memory and respect privacy signals', () => {
+  const p = page({analyticsTag: true});
+  for (let i = 0; i < 12; i++) p.playEvents.click({isTrusted: true});
+  assert.equal(p.window.codejetEarlyPlayRequests.length, 4);
+  assert.ok(p.window.codejetEarlyPlayRequests.every(value => value === 'play_button'));
+  for (const privacy of [{globalPrivacyControl: true}, {doNotTrack: '1'}]) {
+    const optedOut = page({analyticsTag: true, privacy});
+    optedOut.playEvents.click({isTrusted: true});
+    assert.equal(optedOut.window.codejetEarlyPlayRequests, undefined);
+    assert.equal(optedOut.player.playCalls, 1);
+  }
 });

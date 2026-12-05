@@ -10,7 +10,7 @@ from smtplib import SMTP, SMTPResponseException
 import requests
 from dotenv import load_dotenv
 from flask import Flask, Response, jsonify, render_template, request
-from codejet_analytics import init_analytics
+from codejet_analytics import init_analytics, record_form_submission
 from codejet_seo import init_seo, public_context
 from codejet_demo_qualification import (
     COOKIE_NAME, START_TTL, derive_secret, issue_start, qualify, validate_qualified,
@@ -239,6 +239,7 @@ def send_email():
         app.logger.error("Contact email delivery failed (type=%s)", type(exc).__name__)
         return failure("We couldn't deliver your message. Please try again later.", 502)
 
+    record_form_submission(request.form)
     message = "We will be in touch with you soon. Please allow 3 business days for us to respond."
     # Only a verified, server-validated, SMTP-accepted inquiry receives this
     # unique, non-PII transaction ID. GTM uses it to deduplicate ad conversions.

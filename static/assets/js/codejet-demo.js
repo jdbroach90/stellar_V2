@@ -17,6 +17,23 @@
     var watchQualifying = false;
     var watchQualificationPromise = null;
 
+    function reportPlayRequest(interaction, event) {
+        // A media 'playing' event can also follow script playback. Only the actual
+        // trusted poster/replay click supplies this explicit interaction signal.
+        if (!event || event.isTrusted !== true) return;
+        try {
+            if (typeof navigator !== 'undefined' && (navigator.globalPrivacyControl === true ||
+                    navigator.doNotTrack === '1' || window.doNotTrack === '1')) return;
+            if (window.codejetAnalytics && typeof window.codejetAnalytics.recordPlayRequest === 'function') {
+                window.codejetAnalytics.recordPlayRequest(interaction, event);
+            } else if (document.querySelector('script[data-cj-analytics]')) {
+                var pending = window.codejetEarlyPlayRequests || [];
+                pending.push(interaction);
+                window.codejetEarlyPlayRequests = pending.slice(-4);
+            }
+        } catch (_) { /* Optional analytics must never interfere with playback. */ }
+    }
+
     function watchApi(path, payload) {
         if (typeof window.fetch !== 'function') return Promise.reject(new Error('No fetch'));
         return window.fetch(path, {
@@ -109,10 +126,11 @@
             player.addEventListener('pause', maybeQualifyWatch);
             // Starting the demo requires an actual click; autoplay is disabled in the embed.
             if (playCover) {
-                playCover.addEventListener('click', function () {
+                playCover.addEventListener('click', function (event) {
                     if (finished) finished.hidden = true;
                     if (playError) playError.hidden = true;
                     beginWatch();
+                    reportPlayRequest('play_button', event);
                     revealPlayer(); // reveal native controls if SDK playback is rejected
                     try {
                         player.currentTime = 0;
@@ -129,8 +147,9 @@
                 });
             }
             if (replay) {
-                replay.addEventListener('click', function () {
+                replay.addEventListener('click', function (event) {
                     if (finished) finished.hidden = true;
+                    reportPlayRequest('replay_button', event);
                     try {
                         player.currentTime = 0;
                         player.muted = false;
@@ -150,7 +169,8 @@
 
     // When the SDK is unavailable, a click reveals the embedded native controls.
     if (playCover && !playCover.dataset.playerReady) {
-        playCover.addEventListener('click', function () {
+        playCover.addEventListener('click', function (event) {
+            reportPlayRequest('play_button', event);
             revealPlayer();
             if (playError) playError.hidden = false;
         });
